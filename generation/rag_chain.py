@@ -1,6 +1,8 @@
 from generation.llm import LLMService
 from services.search_service import SearchService
 from api.models.schemas import RAGResponse, EmbeddedChunk
+# from core.dependencies import document_store
+# from storage.document_store import DocumentStore
 
 class RAGChain:
 
@@ -22,8 +24,7 @@ class RAGChain:
         return "\n\n".join(context_parts)
     
     async def answer(self, query: str) -> RAGResponse:
-        chunks = self.document_store.get_all()
-        documents = self.search_service.search(query=query, chunks=chunks, top_k=5)
+        documents = self.search_service.search(query=query, top_k=5)
 
         context = self.build_context(documents)
         answer = await self.llm_service.generate(query=query, context=context)

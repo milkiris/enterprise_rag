@@ -14,7 +14,7 @@ reranker_service = Reranker()
 
 ingest_service = IngestService(embedding_service=embedding_service)
 
-search_service = SearchService(embedding_service, reranker_service)
+search_service = SearchService(embedding_service, reranker_service, document_store)
 llm_service = LLMService()
 
 # 你现在内存检索阶段，还需要解决 chunks 从哪里来

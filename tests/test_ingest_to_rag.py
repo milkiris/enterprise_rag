@@ -8,6 +8,7 @@ from generation.rag_chain import RAGChain
 from storage.document_store import DocumentStore
 from retrieval.embedding import EmbeddingService
 from retrieval.reranker import Reranker
+from core.dependencies import document_store
 
 
 class FakeLLM:
@@ -26,7 +27,7 @@ async def test_ingest_store_rag_chain():
     document_store = DocumentStore()
     reranker = Reranker()
 
-    search_service = SearchService(embedding_service=embedding_service, reranker=reranker)
+    search_service = SearchService(embedding_service=embedding_service, reranker=reranker, document_store=document_store)
 
     fake_llm = FakeLLM()
 
