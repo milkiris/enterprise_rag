@@ -37,7 +37,7 @@ def test_hybrid_search():
     # Dense
     dense_results = similarity_search_topK(
         query_embedding=query_embedding,
-        chunks=chunks,
+        embedded_chunks=chunks,
         top_k=3
     )
 
@@ -54,7 +54,7 @@ def test_hybrid_search():
     # BM25
     bm25_results = bm25_search(
         query=query,
-        chunks=chunks,
+        embedded_chunks=chunks,
         top_k=3
     )
 

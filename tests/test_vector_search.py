@@ -33,7 +33,7 @@ query_embedding =  np.array(embedding_service.embed(query))
 
 results = similarity_search_topK(
     query_embedding=query_embedding,
-    chunks=embedded_chunks,
+    embedded_chunks=embedded_chunks,
     top_k=2
 )
 

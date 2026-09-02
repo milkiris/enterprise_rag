@@ -1,18 +1,61 @@
-from retrieval.chunking import chunk_text
+# services/ingest_service.py
+
 from api.models.schemas import EmbeddedChunk
 # from retrieval.embedding import EmbeddingService
+import uuid
+from datetime import datetime
+
+from ingestion.pdf_parser import parse_pdf
+from ingestion.checksum import calculate_sha256
+from api.models.schemas import Document, EmbeddedChunk
+from retrieval.chunking import pages_to_chunks
+
 
 class IngestService:
-    def __init__(self, embedding_service):
+    def __init__(self, repository, embedding_service):
+        self.repository = repository
         self.embedding_service = embedding_service
+
+    async def ingest_pdf(self, file_path: str):
+        checksum = calculate_sha256(file_path)
+
+        # 1. duplicate detection
+        if self.repository.document_exists(checksum):
+            return {"status": "already_exists"}
+
+        # 2. Document
+        document_id = str(uuid.uuid4())
         
-    def ingest(self, content: str):
-        chunks = chunk_text(content)
-        
+        filename = file_path.split("/")[-1]
+
+        document = Document(
+            document_id=document_id,
+            filename=filename,
+            source=file_path,
+            checksum=checksum,
+            created_at=datetime.now(datetime.timezone.utc),
+        )
+
+        # 3. parse PDF
+        pages = parse_pdf(file_path)
+
+        # 4. chunk
+        chunks = pages_to_chunks(document_id=document.document_id, filename=document.filename, pages=pages)
+
+        # 5. embedding
         embedded_chunks = []
-        for i, chunk in enumerate(chunks):
-            embedding = self.embedding_service.embed(chunk)
-            embedded_chunks.append(EmbeddedChunk(chunk_id=i, text=chunk, embedding=embedding))
+        texts = [chunk.text for chunk in chunks]
+        embeddings = self.embedding_service.embed(texts)
         
-        # print(embedded_chunks[0])
-        return embedded_chunks
+        for chunk, embedding in zip(chunks, embeddings):
+            embedded_chunks.append(
+                EmbeddedChunk(
+                    **chunk.model_dump(),
+                    embedding=embedding,
+                )
+            )
+
+        # 6. persistent insert
+        await self.repository.add_chunks(embedded_chunks, checksum=document.checksum)
+
+        return {"status": "success", "document_id": document.document_id, "chunks": len(embedded_chunks)}

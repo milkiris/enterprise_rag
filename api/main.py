@@ -1,15 +1,26 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from api.routes import chat, search, ingest
+
+from core.dependencies import repository, bm25
+from api.models.schemas import Chunk
 
 app = FastAPI()
 
-@app.get("/health")
-async def health():
-    return {
-        "status": "ok"
-    }
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    rows = repository.list_chunks()
+    chunks = [
+        Chunk(
+            chunk_id=row["chunk_id"],
+            document_id=row["document_id"],
+            filename=row["filename"],
+            page=row["page"],
+            text=row["text"],
+        )
+        for row in rows
+    ]
 
+    bm25.build(chunks)
+    yield
 
-app.include_router(chat.router)
-app.include_router(search.router)
-app.include_router(ingest.router)
+app = FastAPI(lifespan=lifespan)

@@ -22,14 +22,17 @@ def RRF(rankings, k=60, top_k=5):
     
     return result
 
-def hybrid_search(query, query_embedding, chunks:list[EmbeddedChunk], top_k):
-    dense_result = similarity_search_topK(query_embedding, chunks,top_k=top_k)
-    
-    bm25_result = bm25_search(query, chunks, top_k)
-    
-    fused_result = RRF(rankings=[dense_result, bm25_result], top_k=top_k)
-    
-    return fused_result
-        
+# def hybrid_search(query, query_embedding, embedded_chunks:list[EmbeddedChunk], top_k):
+#     dense_result = similarity_search_topK(query_embedding, embedded_chunks,top_k=top_k)
+#     bm25_result = bm25_search(query, embedded_chunks, top_k)
+#     fused_result = RRF(rankings=[dense_result, bm25_result], top_k=top_k)
+#     return fused_result
+
+def hybrid_search(dense_results, sparse_results, top_k):
+    return RRF(
+        dense_results,
+        sparse_results,
+        top_k=top_k,
+    )
     
      

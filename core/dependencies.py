@@ -6,15 +6,22 @@ from generation.llm import LLMService
 from generation.rag_chain import RAGChain
 from retrieval.embedding import EmbeddingService
 from retrieval.reranker import Reranker
+from retrieval.milvus_repository import MilvusRepository
 from storage.document_store import DocumentStore
+from retrieval.bm25_search import BM25Index
+from core.config import settings
 
 document_store = DocumentStore()
 embedding_service = EmbeddingService()
 reranker_service = Reranker()
 
-ingest_service = IngestService(embedding_service=embedding_service)
+bm25 = BM25Index()
 
-search_service = SearchService(embedding_service, reranker_service, document_store)
+repository = MilvusRepository(uri=settings.milvus_uri)
+
+ingest_service = IngestService(repository, embedding_service)
+
+search_service = SearchService(embedding_service, reranker_service, repository, bm25)
 llm_service = LLMService()
 
 # 你现在内存检索阶段，还需要解决 chunks 从哪里来

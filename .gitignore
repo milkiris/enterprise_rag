@@ -21,3 +21,6 @@ env/
 # Model/cache files
 *.safetensors
 *.bin
+
+# Milvus persistent data
+/infra/milvus/volumes/

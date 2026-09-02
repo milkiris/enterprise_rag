@@ -124,12 +124,13 @@ async def evaluate_pipeline(
     }
 
 async def main():
-    chunks = []
+    embedded_chunks = []
 
     for doc in eval_documents:
         embedding = embedding_service.embed(doc["text"])
-
-        chunks.append(
+# TODO：
+# 修改
+        embedded_chunks.append(
             EmbeddedChunk(
                 chunk_id=doc["chunk_id"],
                 text=doc["text"],
@@ -137,7 +138,7 @@ async def main():
             )
         )
 
-    document_store.add(chunks)
+    document_store.add(embedded_chunks)
 
     results = []
 

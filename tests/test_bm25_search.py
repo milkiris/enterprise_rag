@@ -23,7 +23,7 @@ chunks = [
 
 results = bm25_search(
     query="HR-1027",
-    chunks=chunks,
+    embedded_chunks=chunks,
     top_k=2
 )
 

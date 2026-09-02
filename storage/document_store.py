@@ -2,13 +2,13 @@ from api.models.schemas import EmbeddedChunk
 
 class DocumentStore:
     def __init__(self):
-        self.chunks: list[EmbeddedChunk] = []
+        self.embedded_chunks: list[EmbeddedChunk] = []
 
     def add(self, chunks: list[EmbeddedChunk]):
-        self.chunks.extend(chunks)
+        self.embedded_chunks.extend(chunks)
 
     def get_all(self) -> list[EmbeddedChunk]:
-        return self.chunks
+        return self.embedded_chunks
 
     def clear(self):
-        self.chunks.clear()
+        self.embedded_chunks.clear()

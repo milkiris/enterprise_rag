@@ -1,7 +1,8 @@
 from fastapi import APIRouter
 from api.models.schemas import ChatRequest
 from core.dependencies import chat_service
-
+from observability.metrics import Timer
+import uuid
 # from uuid import UUID
 
 router = APIRouter()

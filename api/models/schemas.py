@@ -1,4 +1,5 @@
 from pydantic import BaseModel
+from datetime import datetime
 
 class ChatRequest(BaseModel):
     message: str
@@ -9,19 +10,39 @@ class SearchRequest(BaseModel):
     
 class IngestRequest(BaseModel):
     content: str
+
+class Document(BaseModel):
+    document_id: str
+    filename: str
+    source: str
+    checksum: str    # checksum（校验和） 是一种用于验证模型文件完整性和正确性的数字指纹。
+    created_at: datetime
     
-    
-class EmbeddedChunk(BaseModel):
+class Chunk(BaseModel):
     chunk_id: int
+    document_id: str
+    filename: str | None = None
+    page: int | None
     text: str
+    
+class EmbeddedChunk(Chunk):
     embedding: list[float]
 
+# class SearchResult(BaseModel):
+#     chunk_id: int
+#     text: str
+#     score: float
+    
+
 class SearchResult(BaseModel):
-    chunk_id: int
+    chunk_id: str
+    document_id: str
     text: str
     score: float
-    
-    
+    filename: str | None
+    page: int | None
+
+
 class RAGResponse(BaseModel):
     answer: str
     sources: list[SearchResult]
