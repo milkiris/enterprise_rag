@@ -12,7 +12,7 @@ class Reranker:
         
         reranker_result = []
         for document, score in zip(documents, scores):
-            reranker_result.append(SearchResult(chunk_id=document.chunk_id, text=document.text, score=float(score)))
+            reranker_result.append(SearchResult(chunk_id=document.chunk_id, document_id=document.document_id,text=document.text, score=float(score), filename=document.filename, page=document.page))
         
         reranker_result.sort(key=lambda result: result.score, reverse=True)
         

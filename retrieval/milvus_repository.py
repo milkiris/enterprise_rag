@@ -12,60 +12,75 @@ class MilvusRepository:
         
     def _ensure_collection(self):
         # 跟SQL差不多，创建表
-        if self.client.has_collection(self.COLLECTION):
-            return
 
-        schema = MilvusClient.create_schema(
-            auto_id=False,
-            enable_dynamic_field=False,
-        )
+        if not self.client.has_collection(self.COLLECTION):
 
-        schema.add_field(
-            field_name="chunk_id",
-            datatype=DataType.VARCHAR,
-            max_length=64,
-            is_primary=True,
-        )
+            schema = MilvusClient.create_schema(
+                auto_id=False,
+                enable_dynamic_field=False,
+            )
 
-        schema.add_field(
-            field_name="document_id",
-            datatype=DataType.VARCHAR,
-            max_length=64,
-        )
+            schema.add_field(
+                field_name="chunk_id",
+                datatype=DataType.VARCHAR,
+                max_length=64,
+                is_primary=True,
+            )
 
-        schema.add_field(
-            field_name="filename",
-            datatype=DataType.VARCHAR,
-            max_length=512,
-        )
+            schema.add_field(
+                field_name="document_id",
+                datatype=DataType.VARCHAR,
+                max_length=64,
+            )
 
-        schema.add_field(
-            field_name="checksum",
-            datatype=DataType.VARCHAR,
-            max_length=64,
-        )
+            schema.add_field(
+                field_name="filename",
+                datatype=DataType.VARCHAR,
+                max_length=512,
+            )
 
-        schema.add_field(
-            field_name="page",
-            datatype=DataType.INT64,
-        )
+            schema.add_field(
+                field_name="checksum",
+                datatype=DataType.VARCHAR,
+                max_length=64,
+            )
 
-        schema.add_field(
-            field_name="text",
-            datatype=DataType.VARCHAR,
-            max_length=65535,
-        )
+            schema.add_field(
+                field_name="page",
+                datatype=DataType.INT64,
+            )
 
-        schema.add_field(
-            field_name="embedding",
-            datatype=DataType.FLOAT_VECTOR,
-            dim=1024,
-        )
+            schema.add_field(
+                field_name="text",
+                datatype=DataType.VARCHAR,
+                max_length=65535,
+            )
 
-        self.client.create_collection(
-            collection_name=self.COLLECTION,
-            schema=schema,
-        ) 
+            schema.add_field(
+                field_name="embedding",
+                datatype=DataType.FLOAT_VECTOR,
+                dim=1024,
+            )
+
+            self.client.create_collection(
+                collection_name=self.COLLECTION,
+                schema=schema,
+            ) 
+
+            index_params = self.client.prepare_index_params()
+
+            index_params.add_index(
+                field_name="embedding",
+                index_type="AUTOINDEX",
+                metric_type="COSINE",
+            )
+
+            self.client.create_index(
+                collection_name=self.COLLECTION,
+                index_params=index_params,
+            )
+
+        self.client.load_collection(collection_name=self.COLLECTION)
 
     async def add_chunks(self, embedded_chunks: list[EmbeddedChunk], checksum: str):
         rows = []
@@ -83,6 +98,7 @@ class MilvusRepository:
             )
 
         self.client.insert(collection_name=self.COLLECTION, data=rows)
+        self.client.flush(collection_name=self.COLLECTION)
     
     # duplicate detection
     # 给一个 checksum，去Milvus里查询knowledge_chunks里有没有这个checksum
@@ -115,7 +131,7 @@ class MilvusRepository:
             entity = hit["entity"]
             search_results.append(
                 SearchResult(
-                    chunk_id=str(hit["id"]),
+                    chunk_id=hit["chunk_id"],
                     document_id=entity["document_id"],
                     text=entity["text"],
                     filename=entity["filename"],

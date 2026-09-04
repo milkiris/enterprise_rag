@@ -19,7 +19,7 @@ class Document(BaseModel):
     created_at: datetime
     
 class Chunk(BaseModel):
-    chunk_id: int
+    chunk_id: str
     document_id: str
     filename: str | None = None
     page: int | None

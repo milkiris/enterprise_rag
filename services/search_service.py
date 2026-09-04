@@ -13,7 +13,7 @@ class SearchService:
         query_embedded = self.embedding_service.embed(query)
         
         dense_results = await self.repository.dense_search(query_embedded, top_k)
-        sparse_results = self.bm25_index.search(query, top_k)
+        sparse_results = self.bm25_index.bm25_search(query, top_k)
         fused_results = hybrid_search(dense_results, sparse_results, top_k)
         
         if mode == "dense":

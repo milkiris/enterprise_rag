@@ -1,6 +1,6 @@
 from api.models.schemas import SearchResult, EmbeddedChunk
 from retrieval.vector_search import similarity_search_topK
-from retrieval.bm25_search import bm25_search
+from retrieval.bm25_search import BM25Index
 
 def RRF(rankings, k=60, top_k=5):
     # reciprocal_rank_fusion
@@ -18,7 +18,7 @@ def RRF(rankings, k=60, top_k=5):
     result = []
     for chunk_id in ranked_idx[:top_k]:
         result_flag = results_by_id[chunk_id]
-        result.append(SearchResult(chunk_id=result_flag.chunk_id, text=result_flag.text, score=scores[chunk_id]))
+        result.append(SearchResult(chunk_id=result_flag.chunk_id, document_id=result_flag.document_id,text=result_flag.text, score=scores[chunk_id], filename=result_flag.filename, page=result_flag.page))
     
     return result
 
@@ -30,8 +30,7 @@ def RRF(rankings, k=60, top_k=5):
 
 def hybrid_search(dense_results, sparse_results, top_k):
     return RRF(
-        dense_results,
-        sparse_results,
+        [dense_results, sparse_results],
         top_k=top_k,
     )
     

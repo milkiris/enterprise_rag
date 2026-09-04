@@ -3,7 +3,7 @@
 from api.models.schemas import EmbeddedChunk
 # from retrieval.embedding import EmbeddingService
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ingestion.pdf_parser import parse_pdf
 from ingestion.checksum import calculate_sha256
@@ -33,7 +33,7 @@ class IngestService:
             filename=filename,
             source=file_path,
             checksum=checksum,
-            created_at=datetime.now(datetime.timezone.utc),
+            created_at=datetime.now(timezone.utc),
         )
 
         # 3. parse PDF
