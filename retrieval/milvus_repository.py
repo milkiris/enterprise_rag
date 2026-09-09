@@ -155,3 +155,27 @@ class MilvusRepository:
             ],
             limit=10000,
         )
+        
+    async def list_documents(self):
+        rows = self.client.query(
+            collection_name=self.COLLECTION,
+            filter="",
+            output_fields=[
+                "document_id",
+                "filename",
+            ],
+            limit=10000,
+        )
+
+        documents = {}
+
+        for row in rows:
+            document_id = row["document_id"]
+
+            if document_id not in documents:
+                documents[document_id] = {
+                    "document_id": document_id,
+                    "filename": row["filename"],
+                }
+
+        return list(documents.values())

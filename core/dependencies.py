@@ -27,6 +27,6 @@ llm_service = LLMService()
 # 你现在内存检索阶段，还需要解决 chunks 从哪里来
 chunks = []
 
-rag_chain = RAGChain(search_service=search_service, llm_service=llm_service,document_store=document_store)
+rag_chain = RAGChain(search_service=search_service, llm_service=llm_service)
 
 chat_service = ChatService(rag_chain=rag_chain)
