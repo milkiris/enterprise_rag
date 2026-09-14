@@ -15,7 +15,20 @@ class LLMService:
             base_url="https://api.deepseek.com"
         )
         self.model = "deepseek-v4-flash"
+
+
+    async def chat_with_tools(self, messages: list[dict], tools: list[dict]):
+        formatted_tools = [{"type": "function", "function": tool} for tool in tools]
         
+        response = await self.client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        tools=formatted_tools,
+                        tool_choice="auto"
+                    )
+
+        return response.choices[0].message
+    
     def build_messages(self, query: str, context: str):
 
         user_prompt = f"""

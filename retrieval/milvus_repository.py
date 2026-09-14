@@ -1,8 +1,8 @@
 # retrieval/milvus_repository.py
 
 from pymilvus import MilvusClient, DataType
-
 from api.models.schemas import EmbeddedChunk, SearchResult
+import numpy as np
 
 class MilvusRepository:
     COLLECTION = "knowledge_chunks"
@@ -113,6 +113,11 @@ class MilvusRepository:
         return len(results) > 0
     
     async def dense_search(self, query_embedding: list[float], top_k: int = 20) -> list[SearchResult]:
+        query_embedding = np.asarray(
+                query_embedding,
+                dtype=np.float32,
+            ).tolist()
+        
         results = self.client.search(
                 collection_name=self.COLLECTION,
                 data=[query_embedding],
@@ -125,7 +130,14 @@ class MilvusRepository:
                     "text",
                 ],
             )
+        print("MILVUS RAW RESULTS:", results)
+        
+        if not results:
+            return []
 
+        if not results[0]:
+            return []
+        
         search_results = []
         for hit in results[0]:
             entity = hit["entity"]
@@ -139,6 +151,8 @@ class MilvusRepository:
                     score=float(hit["distance"]),
                 )
             )
+        
+        
 
         return search_results
     
@@ -179,3 +193,33 @@ class MilvusRepository:
                 }
 
         return list(documents.values())
+    
+    async def get_document_metadata(self, document_id: str):
+        
+        rows = self.client.query(
+            collection_name=self.COLLECTION,
+            filter=f'document_id == "{document_id}"',
+            output_fields=[
+                "document_id",
+                "filename",
+                "checksum",
+                "page",
+            ],
+            limit=1000,
+        )
+
+        if not rows:
+            return None
+
+        # pages = [
+        #     row["page"]
+        #     for row in rows
+        #     if row.get("page") is not None
+        # ]
+
+        return {
+            "document_id": rows[0]["document_id"],
+            "filename": rows[0]["filename"],
+            "checksum": rows[0].get("checksum"),
+            "chunk_count": len(rows),
+        }

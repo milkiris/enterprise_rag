@@ -62,7 +62,7 @@ class ListDocumentsTool(BaseTool):
 
     async def execute(self, args: ListDocumentsArgs,) -> ListDocumentsResult:
 
-        documents = self.document_repository.list_documents()
+        documents = await self.document_repository.list_documents()
 
         return ListDocumentsResult(
             documents=documents

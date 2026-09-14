@@ -10,6 +10,9 @@ class ToolRegistry:
 
     def get(self, name: str) -> BaseTool | None:
         return self._tools.get(name)
+    
+    def names(self) -> list[str]:
+        return list(self._tools.keys())
 
     def list_tools(self) -> list[BaseTool]:
         return list(self._tools.values())
