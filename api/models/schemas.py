@@ -1,4 +1,5 @@
-from pydantic import BaseModel
+# api/models/schemas.py
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 class ChatRequest(BaseModel):
@@ -46,3 +47,13 @@ class SearchResult(BaseModel):
 class RAGResponse(BaseModel):
     answer: str
     sources: list[SearchResult]
+    
+
+class AgentRequest(BaseModel):
+    conversation_id: str = Field(
+        min_length=1,
+        max_length=128,
+    )
+    message: str = Field(
+        min_length=1,
+    )

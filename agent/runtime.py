@@ -2,36 +2,46 @@ import json
 import time
 
 from agent.state import AgentState,AgentStep, AgentResult
-
 from tools.registry import ToolRegistry
 from generation.llm import LLMService
 from tools.base import ToolError
 
+from agent.context_builder import ContextBuilder
+from memory.conversation_store import ConversationStore
+
 class AgentRuntime:
-    def __init__(self, llm_service: LLMService, tool_registry: ToolRegistry, max_iteration: int = 5):
+    def __init__(self, llm_service: LLMService, tool_registry: ToolRegistry,conversation_store:ConversationStore, context_builder:ContextBuilder, max_iteration: int = 5):
         self.llm_service = llm_service
         self.tool_registry = tool_registry
+        self.conversation_store = conversation_store
+        self.context_builder = context_builder
         self.max_iteration = max_iteration
 
-    async def run(self, user_message: str) -> AgentResult:
+    async def run(self, conversation_id: str, user_message: str) -> AgentResult:
 
+        system_prompt = (
+                    "You are an enterprise knowledge assistant. "
+                    "Use tools when necessary. "
+                    "Do not invent document information. "
+                    "When sufficient information is available, "
+                    "provide a final answer."
+                )
+        
+        history = await self.conversation_store.get_messages(
+            conversation_id
+        )
+        
+        messages = self.context_builder.build(
+            system_prompt=system_prompt,
+            history=history,
+            current_user_message=user_message,
+        )
+        
+        
         state = AgentState(
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are an enterprise knowledge assistant. "
-                        "Use tools when necessary. "
-                        "Do not invent document information. "
-                        "When sufficient information is available, "
-                        "provide a final answer."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": user_message,
-                },
-            ]
+            messages=messages,
+            steps=[],
+            tool_calls=0,
         )
 
         tools = [tool.schema() for tool in self.tool_registry.list_tools()]
@@ -54,6 +64,24 @@ class AgentRuntime:
             if not tool_calls:
                 answer = response_message.content or ""
 
+                await self.conversation_store.append_message(
+                    conversation_id,
+                    {
+                        "role": "user",
+                        "content": user_message,
+                    },
+
+                )
+
+                await self.conversation_store.append_message(
+                    conversation_id,
+                    {
+                        "role": "assistant",
+                        "content": answer,
+                    },
+
+                )
+    
                 return AgentResult(
                     answer=answer,
                     steps=state.steps,
@@ -88,7 +116,7 @@ class AgentRuntime:
                     )
 
                     state.steps.append(step)
-
+                    
                     state.messages.append({
                         "role": "tool",
                         "tool_call_id": tool_call.id,
@@ -147,14 +175,16 @@ class AgentRuntime:
 
                     state.steps.append(step)
                     state.tool_calls += 1
+                    
+                    error_observation = {
+                        "error_type": "runtime_error",
+                        "message": str(e),
+                    }
 
                     state.messages.append({
                         "role": "tool",
                         "tool_call_id": tool_call.id,
-                        "content": json.dumps({
-                            "error_type": "runtime_error",
-                            "message": str(e),
-                        }),
+                        "content": self.context_builder.truncate_tool_result(error_observation),
                     })
 
                     continue
@@ -163,6 +193,7 @@ class AgentRuntime:
                     time.perf_counter() - start
                 ) * 1000
 
+                # 正常的tool和observation
                 observation = result.model_dump()
 
                 if isinstance(result, ToolError):
@@ -188,23 +219,44 @@ class AgentRuntime:
 
                 state.steps.append(step)
                 state.tool_calls += 1
+                
+                truncated_observation = (
+                    self.context_builder.truncate_tool_result(
+                        observation
+                    )
+                )
 
                 state.messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call.id,
-                    "content": json.dumps(
-                        observation,
-                        ensure_ascii=False,
-                    ),
-                })   
+                    "content": truncated_observation,
+                }) 
                     
                 
         # 6. Safety stop
+        fallback_answer = (
+            "I could not complete the request "
+            "within the maximum number of agent steps."
+        )
+
+        await self.conversation_store.append_message(
+            conversation_id,
+            {
+                "role": "user",
+                "content": user_message,
+            },
+        )
+
+        await self.conversation_store.append_message(
+            conversation_id,
+            {
+                "role": "assistant",
+                "content": fallback_answer,
+            },
+        )
+
         return AgentResult(
-            answer=(
-                "I could not complete the request "
-                "within the maximum number of agent steps."
-            ),
+            answer=fallback_answer,
             steps=state.steps,
             total_tool_calls=state.tool_calls,
         )
