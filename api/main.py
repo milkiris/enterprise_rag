@@ -1,26 +1,33 @@
-from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
-from core.dependencies import repository, bm25
-from api.models.schemas import Chunk
+from api.routes import chat, search, ingest, agent
 
-app = FastAPI()
+app = FastAPI(
+    title="Enterprise Agent API",
+    version="0.1.0",
+)
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    rows = repository.list_chunks()
-    chunks = [
-        Chunk(
-            chunk_id=row["chunk_id"],
-            document_id=row["document_id"],
-            filename=row["filename"],
-            page=row["page"],
-            text=row["text"],
-        )
-        for row in rows
-    ]
 
-    bm25.build(chunks)
-    yield
+app.include_router(
+    agent.router,
+    prefix="/agent",
+    tags=["agent"],
+)
 
-app = FastAPI(lifespan=lifespan)
+app.include_router(
+    search.router,
+    prefix="/search",
+    tags=["Search"],
+)
+
+app.include_router(
+    chat.router,
+    prefix="/chat",
+    tags=["Chat"],
+)
+
+app.include_router(
+    ingest.router,
+    prefix="/ingest",
+    tags=["Ingest"],
+)

@@ -6,8 +6,7 @@ from typing import Type
 class ToolError(BaseModel):
     error_type: str
     message: str
-    
-
+        
 class BaseTool(ABC):
     name: str
     description: str
@@ -21,7 +20,7 @@ class BaseTool(ABC):
         except ValidationError as e:
             return ToolError(
                 error_type="validation_error",
-                message=str(e),
+                message=str(e), # 可能泄露内部信息
             )
             
         try:
@@ -29,9 +28,8 @@ class BaseTool(ABC):
         except Exception as e:
             return ToolError(
                 error_type="execution_error",
-                message=str(e),
+                message=str(e), # 可能泄露内部信息
             )
-        
         
         try:
             return self.result_schema.model_validate(result)

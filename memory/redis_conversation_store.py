@@ -1,5 +1,5 @@
 # memory/redis_conversation_store.py
-
+# 实际生产用
 import json
 from redis.asyncio import Redis
 from memory.conversation_store import ConversationStore

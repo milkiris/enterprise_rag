@@ -18,5 +18,6 @@ async def agent_chat(
     request: ChatRequest
 ):
     return await agent_runtime.run(
-        request.message
+        conversation_id=request.conversation_id,
+        user_message =request.message
     )

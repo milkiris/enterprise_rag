@@ -1,30 +1,70 @@
 import json
 import time
+import asyncio
 
 from agent.state import AgentState,AgentStep, AgentResult
 from tools.registry import ToolRegistry
 from generation.llm import LLMService
 from tools.base import ToolError
 
+from core.config import MAX_AGENT_STEPS, MAX_TOOL_CALLS, TOOL_TIMEOUT_SECONDS
+
 from agent.context_builder import ContextBuilder
 from memory.conversation_store import ConversationStore
+from agent.exceptions import ProviderTimeoutError, ProviderUnavailableError
 
 class AgentRuntime:
-    def __init__(self, llm_service: LLMService, tool_registry: ToolRegistry,conversation_store:ConversationStore, context_builder:ContextBuilder, max_iteration: int = 5):
+    def __init__(self, 
+                 llm_service: LLMService, 
+                 tool_registry: ToolRegistry,
+                 conversation_store:ConversationStore, 
+                 context_builder:ContextBuilder, 
+                 max_iteration: int = MAX_AGENT_STEPS, 
+                 max_tool_calls: int = MAX_TOOL_CALLS):
         self.llm_service = llm_service
         self.tool_registry = tool_registry
         self.conversation_store = conversation_store
         self.context_builder = context_builder
         self.max_iteration = max_iteration
+        self.max_tool_calls = max_tool_calls
 
+    def _tool_call_signature(self, tool_name: str,arguments: dict) -> str:
+        # 缓存（Caching）：用这个返回值作为缓存的 Key。如果相同的工具和相同的参数再次被调用，可以直接从缓存拿结果，不用重新跑一遍。
+        # 去重（Deduplication）：判断当前队列里是不是已经有完全相同的工具调用正在执行。
+        normalized_args = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+        return f"{tool_name}:{normalized_args}"
+
+
+    async def _save_turn(self, conversation_id: str, user_message: str, assistant_message: str):
+        await self.conversation_store.append_message(
+            conversation_id,
+            {
+                "role": "user",
+                "content": user_message,
+            },
+        )
+
+        await self.conversation_store.append_message(
+            conversation_id,
+            {
+                "role": "assistant",
+                "content": assistant_message,
+            },
+        )
+    
     async def run(self, conversation_id: str, user_message: str) -> AgentResult:
-
+        seen_tool_calls = set()
+        
         system_prompt = (
-                    "You are an enterprise knowledge assistant. "
-                    "Use tools when necessary. "
-                    "Do not invent document information. "
-                    "When sufficient information is available, "
-                    "provide a final answer."
+                "You are an enterprise knowledge assistant. "
+                "Use tools when necessary. "
+                "Do not invent document information. "
+                "When knowledge-base search returns no results, "
+                "do not fabricate an answer. Clearly state that "
+                "the available knowledge base does not contain "
+                "enough information. "
+                "When sufficient information is available, "
+                "provide a final answer."
                 )
         
         history = await self.conversation_store.get_messages(
@@ -47,12 +87,35 @@ class AgentRuntime:
         tools = [tool.schema() for tool in self.tool_registry.list_tools()]
 
         # Agent Loop
-        for _ in range(1, self.max_iteration + 1):
-            response_message = await self.llm_service.chat_with_tools(
-                messages=state.messages,
-                tools=tools,
-            )
+        for _ in range(self.max_iteration):
+            
+            try:
+                response_message = await self.llm_service.chat_with_tools(
+                    messages=state.messages,
+                    tools=tools,
+                )
+                
+            except ProviderTimeoutError:
+                 
+                return AgentResult(
+                            answer=("LLM timed out. "
+                                    "Please try again later."),
+                            steps=state.steps,
+                            total_tool_calls=state.tool_calls,
+                            error="llm_timeout",
+                        ) 
+            
+            except ProviderUnavailableError:
+                return AgentResult(
+                    answer=(
+                        "The language model service is temporarily unavailable. "
+                        "Please try again later."
+                    ),
+                    steps=state.steps,
+                    total_tool_calls=state.tool_calls,
+                    error="llm_unavailable",
 
+                )
 
             # 1. No tool call → final answer
             tool_calls = getattr(
@@ -64,23 +127,7 @@ class AgentRuntime:
             if not tool_calls:
                 answer = response_message.content or ""
 
-                await self.conversation_store.append_message(
-                    conversation_id,
-                    {
-                        "role": "user",
-                        "content": user_message,
-                    },
-
-                )
-
-                await self.conversation_store.append_message(
-                    conversation_id,
-                    {
-                        "role": "assistant",
-                        "content": answer,
-                    },
-
-                )
+                await self._save_turn(conversation_id, user_message, answer)
     
                 return AgentResult(
                     answer=answer,
@@ -100,14 +147,13 @@ class AgentRuntime:
       
             # 3. Execute every requested tool call
             for tool_call in tool_calls:
-
+                
                 tool_name = tool_call.function.name
-
+                
                 try:
                     arguments = json.loads(tool_call.function.arguments)
-
                 except json.JSONDecodeError as e:
-
+                    # JSON不合法是recoverable error（可恢复错误）
                     step = AgentStep(
                         step_id=len(state.steps) + 1,
                         tool_name=tool_name,
@@ -126,7 +172,7 @@ class AgentRuntime:
                     })
 
                     continue
-
+                
                 tool = self.tool_registry.get(tool_name)
 
                 # 4. Unknown tool
@@ -149,15 +195,89 @@ class AgentRuntime:
                         }),
                     })
 
-                    continue
+                    continue # unknown tool是 可恢复错误
+                
+                # Max Tool Calls
+                if state.tool_calls >= self.max_tool_calls:
 
-                #
+                    fallback_answer = (
+                        "I could not complete the request because "
+                        "the maximum number of tool calls was reached."
+                    )
+
+                    await self._save_turn(conversation_id, user_message, fallback_answer)
+                    
+                    # 直接return了一个结构化 AgentResult，不继续执行了
+                    return AgentResult(
+                        answer=fallback_answer,
+                        steps=state.steps,
+                        total_tool_calls=state.tool_calls,
+                        error="max_tool_calls_exceeded",
+                    ) 
+                
+                # Duplicate detection
+                signature = self._tool_call_signature(tool_name, arguments)
+
+                if signature in seen_tool_calls:
+
+                    fallback_answer = (
+                        "The agent stopped because it attempted "
+                        "the same tool call repeatedly."
+                    )
+
+                    await self._save_turn(conversation_id, user_message, fallback_answer)
+
+                    return AgentResult(
+                        answer=fallback_answer,
+                        steps=state.steps,
+                        total_tool_calls=state.tool_calls,
+                        error="duplicate_tool_call",
+                    )
+
+                seen_tool_calls.add(signature)
+                
                 # 5. Execute through BaseTool boundary
-                #
                 start = time.perf_counter()
 
                 try:
-                    result = await tool.invoke(arguments)
+                    # result = await tool.invoke(arguments)
+                    result = await asyncio.wait_for(
+                            tool.invoke(arguments),
+                            timeout=TOOL_TIMEOUT_SECONDS,
+                        )
+                    
+                except asyncio.TimeoutError:
+                    latency_ms = (
+                        time.perf_counter() - start
+                    ) * 1000
+
+                    error_observation = {
+                        "error_type": "tool_timeout",
+                        "message": "The tool execution timed out.",
+                    }
+
+                    step = AgentStep(
+                        step_id=len(state.steps) + 1,
+                        tool_name=tool_name,
+                        arguments=arguments,
+                        observation=error_observation,
+                        latency_ms=latency_ms,
+                        error="tool_timeout",
+
+                    )
+
+                    state.steps.append(step)
+                    state.tool_calls += 1
+                    state.messages.append({
+                        "role": "tool",
+                        "tool_call_id": tool_call.id,
+                        "content": self.context_builder.truncate_tool_result(
+                            observation
+                        ),
+                    })
+
+                    continue
+
 
                 except Exception as e:
                     # 这里处理 invoke 本身意外 crash
@@ -208,7 +328,7 @@ class AgentRuntime:
                     )
 
                 else:
-
+                    
                     step = AgentStep(
                         step_id=len(state.steps) + 1,
                         tool_name=tool_name,
@@ -239,24 +359,11 @@ class AgentRuntime:
             "within the maximum number of agent steps."
         )
 
-        await self.conversation_store.append_message(
-            conversation_id,
-            {
-                "role": "user",
-                "content": user_message,
-            },
-        )
-
-        await self.conversation_store.append_message(
-            conversation_id,
-            {
-                "role": "assistant",
-                "content": fallback_answer,
-            },
-        )
+        await self._save_turn(conversation_id, user_message, fallback_answer)
 
         return AgentResult(
             answer=fallback_answer,
             steps=state.steps,
             total_tool_calls=state.tool_calls,
+            error="max_agent_steps_exceeded",
         )

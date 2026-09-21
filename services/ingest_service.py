@@ -1,9 +1,9 @@
 # services/ingest_service.py
 
-from api.models.schemas import EmbeddedChunk
 # from retrieval.embedding import EmbeddingService
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 from ingestion.pdf_parser import parse_pdf
 from ingestion.checksum import calculate_sha256
@@ -16,7 +16,7 @@ class IngestService:
         self.repository = repository
         self.embedding_service = embedding_service
 
-    async def ingest_pdf(self, file_path: str):
+    async def ingest_pdf(self, file_path: str, filename: str | None = None):
         checksum = calculate_sha256(file_path)
 
         # 1. duplicate detection
@@ -26,7 +26,7 @@ class IngestService:
         # 2. Document
         document_id = str(uuid.uuid4())
         
-        filename = file_path.split("/")[-1]
+        filename = filename or Path(file_path).name
 
         document = Document(
             document_id=document_id,
