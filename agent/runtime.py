@@ -158,7 +158,7 @@ class AgentRuntime:
                         step_id=len(state.steps) + 1,
                         tool_name=tool_name,
                         arguments={},
-                        error=f"invalid_json: {e}",
+                        error="invalid_json",
                     )
 
                     state.steps.append(step)
@@ -219,7 +219,20 @@ class AgentRuntime:
                 signature = self._tool_call_signature(tool_name, arguments)
 
                 if signature in seen_tool_calls:
-
+                    step = AgentStep(
+                        step_id=len(state.steps) + 1,
+                        tool_name=tool_name,
+                        arguments=arguments,
+                        observation={
+                            "error_type": "duplicate_tool_call",
+                            "message": (
+                                "The same tool call was attempted repeatedly."
+                            ),
+                        },
+                        latency_ms=0.0,
+                        error="duplicate_tool_call",
+                    )
+                    
                     fallback_answer = (
                         "The agent stopped because it attempted "
                         "the same tool call repeatedly."
@@ -272,7 +285,7 @@ class AgentRuntime:
                         "role": "tool",
                         "tool_call_id": tool_call.id,
                         "content": self.context_builder.truncate_tool_result(
-                            observation
+                            error_observation
                         ),
                     })
 
