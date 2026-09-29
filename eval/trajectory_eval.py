@@ -76,6 +76,7 @@ def is_correct_order(
 
     return expected_index == len(expected_tools)
 
+
 def evaluate_trajectory(
     expected_tools: list[str],
     steps,
@@ -86,17 +87,29 @@ def evaluate_trajectory(
         for step in steps
     ]
 
-    exact_match = is_correct_order(expected_tools, actual_tools)
+    exact_match = (
+        actual_tools == expected_tools
+    )
 
-    duplicate_calls = count_duplicate_tool_calls(steps)
+    correct_order = is_correct_order(
+        expected_tools,
+        actual_tools,
+    )
 
-    unnecessary_calls = count_unnecessary_calls(expected_tools, actual_tools)
+    duplicate_calls = count_duplicate_tool_calls(
+        steps
+    )
+
+    unnecessary_calls = count_unnecessary_calls(
+        expected_tools,
+        actual_tools,
+    )
 
     return TrajectoryResult(
         expected_tools=expected_tools,
         actual_tools=actual_tools,
         exact_match=exact_match,
-        correct_order=actual_tools == expected_tools,
+        correct_order=correct_order,
         unnecessary_calls=unnecessary_calls,
         duplicate_calls=duplicate_calls,
     )

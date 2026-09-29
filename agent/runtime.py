@@ -56,16 +56,20 @@ class AgentRuntime:
         seen_tool_calls = set()
         
         system_prompt = (
-                "You are an enterprise knowledge assistant. "
-                "Use tools when necessary. "
-                "Do not invent document information. "
-                "When knowledge-base search returns no results, "
-                "do not fabricate an answer. Clearly state that "
-                "the available knowledge base does not contain "
-                "enough information. "
-                "When sufficient information is available, "
-                "provide a final answer."
-                )
+            "You are an enterprise knowledge assistant. "
+            "Use tools when needed to answer the user's question. "
+
+            "When a tool result contains sufficient information "
+            "to answer the user's question, stop calling tools "
+            "and provide the final answer. "
+
+            "Do not repeat or reformulate a search merely to "
+            "confirm information that is already supported by "
+            "the retrieved evidence. "
+
+            "Only search again when the previous result does not "
+            "contain enough information to answer the question."
+        )
         
         history = await self.conversation_store.get_messages(
             conversation_id

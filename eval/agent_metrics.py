@@ -5,22 +5,6 @@ import json
 import numpy as np
 
 
-@dataclass
-class EvalRunResult:
-    case_id: str
-    category: str
-
-    tool_selection_correct: bool
-    argument_valid: bool
-    task_success: bool
-
-    agent_steps: int
-    tool_calls: int
-    duplicate_tool_calls: int
-
-    max_step_failure: bool
-    latency_ms: float
-
 def tool_selection_correct(
     expected_tools: list[str],
     actual_tools: list[str],
@@ -78,30 +62,31 @@ def argument_validity(
     return valid_calls / total_calls
 
 
-def average_agent_steps(results) -> float:
+def average_agent_steps(results: list[dict]) -> float:
 
     if not results:
         return 0.0
 
     return sum(
-        result.agent_steps
+        len(result["agent_result"].steps)
         for result in results
     ) / len(results)
 
-def average_tool_calls(results) -> float:
+
+def average_tool_calls(results: list[dict]) -> float:
 
     if not results:
         return 0.0
 
     return sum(
-        result.tool_calls
+        result["agent_result"].total_tool_calls
         for result in results
     ) / len(results)
 
 
-
-
-def max_step_failure_rate(results) -> float:
+def max_step_failure_rate(
+    results: list[dict],
+) -> float:
 
     if not results:
         return 0.0
@@ -109,10 +94,12 @@ def max_step_failure_rate(results) -> float:
     failures = sum(
         1
         for result in results
-        if result.max_step_failure
+        if result.get("error")
+        == "max_agent_steps_exceeded"
     )
 
     return failures / len(results)
+
 
 def reference_answer_match(
     expected_answer: str | None,

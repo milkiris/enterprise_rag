@@ -25,7 +25,7 @@ reranker_service = Reranker()
 
 bm25 = BM25Index()
 repository = MilvusRepository(uri=settings.milvus_uri)
-ingest_service = IngestService(repository, embedding_service)
+ingest_service = IngestService(repository, embedding_service, bm25)
 search_service = SearchService(embedding_service, reranker_service, repository, bm25)
 llm_service = LLMService()
 

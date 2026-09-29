@@ -1,7 +1,7 @@
 # retrieval/milvus_repository.py
 
 from pymilvus import MilvusClient, DataType
-from api.models.schemas import EmbeddedChunk, SearchResult
+from api.models.schemas import EmbeddedChunk, SearchResult,Chunk
 import numpy as np
 
 class MilvusRepository:
@@ -130,7 +130,7 @@ class MilvusRepository:
                     "text",
                 ],
             )
-        print("MILVUS RAW RESULTS:", results)
+        # print("MILVUS RAW RESULTS:", results)
         
         if not results:
             return []
@@ -157,7 +157,7 @@ class MilvusRepository:
         return search_results
     
     def list_chunks(self):
-        return self.client.query(
+        rows = self.client.query(
             collection_name=self.COLLECTION,
             filter="",
             output_fields=[
@@ -169,6 +169,11 @@ class MilvusRepository:
             ],
             limit=10000,
         )
+        
+        return [
+            Chunk.model_validate(row)
+            for row in rows
+        ]
         
     async def list_documents(self):
         rows = self.client.query(

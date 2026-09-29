@@ -1,11 +1,31 @@
 from fastapi import FastAPI
 
 from api.routes import chat, search, ingest, agent
+from api.models.schemas import Chunk
 
-app = FastAPI(
-    title="Enterprise Agent API",
-    version="0.1.0",
-)
+
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+
+from core.dependencies import repository, bm25
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+
+    # startup
+    chunk_data = repository.list_chunks()
+    bm25.build(chunk_data)
+
+    yield
+
+    # shutdown
+
+app = FastAPI(lifespan=lifespan, 
+            title="Enterprise Agent API",
+            version="0.1.0",
+        )
+
 
 
 app.include_router(

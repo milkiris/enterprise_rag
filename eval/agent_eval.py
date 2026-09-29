@@ -10,7 +10,17 @@ from eval.agent_dataset import (
     MULTI_TURN_EVAL_CASES,
 )
 
-from eval.agent_metrics import tool_selection_correct
+from eval.agent_metrics import (
+    tool_selection_correct,
+    count_argument_validity,
+    argument_validity,
+    reference_answer_match,
+    average_agent_steps,
+    average_tool_calls,
+    max_step_failure_rate,
+    latency_percentiles,
+)
+
 from eval.trajectory_eval import evaluate_trajectory
 
 import uuid
@@ -22,7 +32,7 @@ run_id = uuid.uuid4().hex[:8]
 # Single-turn evaluation
 # =========================================================
 
-async def evaluate_single_turn_case(case):
+async def evaluate_single_turn(case):
     """
     Run one independent single-turn evaluation case.
     """
@@ -55,15 +65,31 @@ async def evaluate_single_turn_case(case):
         steps=result.steps,
     )
 
+    valid_argument_calls, total_argument_calls = (
+    count_argument_validity(result.steps)
+    )
+
+    reference_answer = reference_answer_match(
+        expected_answer=case.expected_answer,
+        actual_answer=result.answer,
+    )
+
     return {
         "case_id": case.case_id,
         "category": case.category,
         "query": case.query,
 
         "expected_tools": case.expected_tools,
-        "actual_tools": actual_tools,
+        "expected_answer": case.expected_answer,
 
+        "actual_tools": actual_tools,
         "tool_selection_correct": tool_correct,
+
+        "valid_argument_calls": valid_argument_calls,
+        "total_argument_calls": total_argument_calls,
+
+        "reference_answer_match": reference_answer,
+
         "trajectory": trajectory,
 
         "answer": result.answer,
@@ -71,6 +97,8 @@ async def evaluate_single_turn_case(case):
 
         "latency_ms": latency_ms,
         "error": result.error,
+        
+        "task_success": None
     }
 
 
@@ -81,8 +109,8 @@ async def evaluate_single_turn_cases():
 
     results = []
 
-    for case in AGENT_EVAL_CASES[:1]:
-        result = await evaluate_single_turn_case(case)
+    for case in AGENT_EVAL_CASES:
+        result = await evaluate_single_turn(case)
         results.append(result)
 
     return results
@@ -92,7 +120,7 @@ async def evaluate_single_turn_cases():
 # Multi-turn evaluation
 # =========================================================
 
-async def evaluate_multi_turn_case(case):
+async def evaluate_multi_turn(case):
     """
     Run one multi-turn conversation.
 
@@ -100,7 +128,9 @@ async def evaluate_multi_turn_case(case):
     so ConversationStore + ContextBuilder are evaluated.
     """
 
-    conversation_id = f"eval-{case.case_id}"
+    # Include run_id to avoid conversation history
+    # leaking across different evaluation runs.
+    conversation_id = f"eval-{run_id}-{case.case_id}"
 
     turn_results = []
 
@@ -122,24 +152,60 @@ async def evaluate_multi_turn_case(case):
             for step in result.steps
         ]
 
+        # -------------------------------------------------
+        # Tool selection
+        # -------------------------------------------------
+
         tool_correct = tool_selection_correct(
             expected_tools=turn.expected_tools,
             actual_tools=actual_tools,
         )
+
+        # -------------------------------------------------
+        # Tool argument validity
+        # -------------------------------------------------
+
+        valid_argument_calls, total_argument_calls = (
+            count_argument_validity(result.steps)
+        )
+
+        # -------------------------------------------------
+        # Reference answer match
+        # -------------------------------------------------
+
+        reference_answer = reference_answer_match(
+            expected_answer=turn.expected_answer,
+            actual_answer=result.answer,
+        )
+
+        # -------------------------------------------------
+        # Trajectory evaluation
+        # -------------------------------------------------
 
         trajectory = evaluate_trajectory(
             expected_tools=turn.expected_tools,
             steps=result.steps,
         )
 
+        # -------------------------------------------------
+        # Store turn-level result
+        # -------------------------------------------------
+
         turn_results.append({
             "turn": turn_index,
             "query": turn.query,
 
             "expected_tools": turn.expected_tools,
-            "actual_tools": actual_tools,
+            "expected_answer": turn.expected_answer,
 
+            "actual_tools": actual_tools,
             "tool_selection_correct": tool_correct,
+
+            "valid_argument_calls": valid_argument_calls,
+            "total_argument_calls": total_argument_calls,
+
+            "reference_answer_match": reference_answer,
+
             "trajectory": trajectory,
 
             "answer": result.answer,
@@ -147,6 +213,9 @@ async def evaluate_multi_turn_case(case):
 
             "latency_ms": latency_ms,
             "error": result.error,
+
+            # Filled later by LLM-as-a-Judge
+            "task_success": None,
         })
 
     return {
@@ -155,7 +224,7 @@ async def evaluate_multi_turn_case(case):
         "conversation_id": conversation_id,
         "turns": turn_results,
     }
-
+    
 
 async def evaluate_multi_turn_cases():
     """
@@ -165,7 +234,7 @@ async def evaluate_multi_turn_cases():
     results = []
 
     for case in MULTI_TURN_EVAL_CASES:
-        result = await evaluate_multi_turn_case(case)
+        result = await evaluate_multi_turn(case)
         results.append(result)
 
     return results
@@ -220,128 +289,399 @@ async def main():
 
     results = await evaluate_all()
 
-    print("\n")
-    print("=" * 70)
-    print("Agent Evaluation")
-    print("=" * 70)
+    # =====================================================
+    # 1. Flatten all evaluation runs
+    # =====================================================
 
-    print(
-        f"Single-turn cases: "
-        f"{len(results['single_turn'])}"
+    single_turn_results = results["single_turn"]
+
+    multi_turn_results = [
+        {
+            **turn,
+            "case_id": case_result["case_id"],
+        }
+        for case_result in results["multi_turn"]
+        for turn in case_result["turns"]
+    ]
+
+    all_results = (
+        single_turn_results
+        + multi_turn_results
     )
 
-    print(
-        f"Multi-turn cases: "
-        f"{len(results['multi_turn'])}"
+    total_cases = len(all_results)
+
+    if total_cases == 0:
+        print("No evaluation results.")
+        return
+
+    # =====================================================
+    # 2. Deterministic Metrics
+    # =====================================================
+
+    # -------------------------
+    # Tool Selection Accuracy
+    # -------------------------
+
+    tool_selection_accuracy = (
+        sum(
+            1
+            for result in all_results
+            if result["tool_selection_correct"]
+        )
+        / total_cases
+    )
+
+    # -------------------------
+    # Argument Validity
+    # -------------------------
+
+    total_valid_calls = sum(
+        result.get("valid_argument_calls", 0)
+        for result in all_results
+    )
+
+    total_argument_calls = sum(
+        result.get("total_argument_calls", 0)
+        for result in all_results
+    )
+
+    argument_validity_score = argument_validity(
+        total_valid_calls,
+        total_argument_calls,
+    )
+
+    # -------------------------
+    # Task Success
+    # -------------------------
+
+    reference_results = [
+        result["reference_answer_match"]
+        for result in all_results
+        if result["reference_answer_match"]
+        is not None
+    ]
+
+    reference_answer_rate = (
+        sum(reference_results)
+        / len(reference_results)
+        if reference_results
+        else None
+    )
+    
+    trajectory_correct_order = (
+        sum(
+            1
+            for result in all_results
+            if result["trajectory"].correct_order
+        )
+        / total_cases
     )
 
     # =====================================================
-    # Single-turn
+    # 3. Efficiency Metrics
     # =====================================================
 
-    print("\n")
-    print("=" * 70)
-    print("Single-turn Results")
-    print("=" * 70)
+    
+    avg_agent_steps = average_agent_steps(
+    all_results
+    )
 
-    for item in results["single_turn"]:
+    avg_tool_calls = average_tool_calls(
+        all_results
+    )
 
-        print(f"\nCase: {item['case_id']}")
-        print(f"Category: {item['category']}")
+    max_step_failure_rate_value = max_step_failure_rate(all_results)
+    
+
+    total_duplicate_calls = sum(
+        result["trajectory"].duplicate_calls
+        for result in all_results
+    )
+
+    total_tool_calls = sum(
+        result.get("tool_calls", 0)
+        for result in all_results
+    )
+
+    duplicate_tool_call_rate = (
+        total_duplicate_calls / total_tool_calls
+        if total_tool_calls > 0
+        else 0.0
+    )
+
+
+
+
+    # =====================================================
+    # 4. Trajectory Metrics
+    # =====================================================
+
+    trajectory_exact_match = (
+        sum(
+            1
+            for result in all_results
+            if result["trajectory"].exact_match
+        )
+        / total_cases
+    )
+
+    unnecessary_calls = sum(
+        result["trajectory"].unnecessary_calls
+        for result in all_results
+    )
+
+    # =====================================================
+    # 5. Latency
+    # =====================================================
+
+    latencies = [
+        result["latency_ms"]
+        for result in all_results
+    ]
+
+    p50_ms, p95_ms = latency_percentiles(latencies)
+
+    p50_seconds = p50_ms / 1000
+    p95_seconds = p95_ms / 1000
+
+    # =====================================================
+    # 6. LLM Judge
+    # =====================================================
+
+    # Day 13 Step 3:
+    # Replace these with actual judge results later.
+
+    judge_results = [
+        result.get("judge")
+        for result in all_results
+        if result.get("judge") is not None
+    ]
+
+    if judge_results:
+
+        avg_correctness = sum(
+            judge.correctness
+            for judge in judge_results
+        ) / len(judge_results)
+
+        avg_groundedness = sum(
+            judge.groundedness
+            for judge in judge_results
+        ) / len(judge_results)
+
+        avg_completeness = sum(
+            judge.completeness
+            for judge in judge_results
+        ) / len(judge_results)
+
+        citation_scores = [
+            judge.citation_support
+            for judge in judge_results
+            if judge.citation_support is not None
+        ]
+
+        avg_citation_support = (
+            sum(citation_scores) / len(citation_scores)
+            if citation_scores
+            else None
+        )
+
+    else:
+
+        avg_correctness = None
+        avg_groundedness = None
+        avg_completeness = None
+        avg_citation_support = None
+
+    # =====================================================
+    # 6.5 Debug Report
+    # =====================================================
+
+    
+    print()
+    print("=" * 60)
+    print("Per-Case Trajectory")
+    print("=" * 60)
+
+    for result in all_results:
+
+        print()
+        print(f"Case: {result.get('case_id', 'multi-turn')}")
+
+        if "turn" in result:
+            print(f"Turn: {result['turn']}")
+
+        print(f"Query: {result['query']}")
 
         print(
             f"Expected tools: "
-            f"{item['expected_tools']}"
+            f"{result['expected_tools']}"
+        )
+
+        # for i, step in enumerate(
+        #     result["agent_result"].steps,
+        #     start=1,
+        # ):
+        #     print(
+        #         f"  Step {i}: "
+        #         f"{step.tool_name} "
+        #         f"{step.arguments}"
+        #     )
+            
+        #     print(
+        #         f"  Observation: "
+        #         f"{step.observation}"
+        #     )
+            
+        # print(f"Expected answer: {result['expected_answer']}")
+        # print(f"Actual answer:   {result['answer']}")
+
+        print(
+            f"Exact match:    "
+            f"{result['trajectory'].exact_match}"
         )
 
         print(
-            f"Actual tools: "
-            f"{item['actual_tools']}"
+            f"Unnecessary:    "
+            f"{result['trajectory'].unnecessary_calls}"
         )
+        
+
 
         print(
-            f"Tool selection correct: "
-            f"{item['tool_selection_correct']}"
+            f"Duplicate:      "
+            f"{result['trajectory'].duplicate_calls}"
         )
-
-        print(
-            f"Trajectory exact match: "
-            f"{item['trajectory'].exact_match}"
-        )
-
-        print(
-            f"Duplicate calls: "
-            f"{item['trajectory'].duplicate_calls}"
-        )
-
-        print(
-            f"Latency: "
-            f"{item['latency_ms']:.2f} ms"
-        )
-
-        print(
-            f"Error: "
-            f"{item['error']}"
-        )
-
-        print(
-            f"Answer: "
-            f"{item['answer']}"
-        )
-
+    
     # =====================================================
-    # Multi-turn
+    # 7. Report
     # =====================================================
 
-    print("\n")
-    print("=" * 70)
-    print("Multi-turn Results")
-    print("=" * 70)
+    print()
+    print("=" * 40)
+    print("Agent Evaluation")
+    print("=" * 40)
+    print()
 
-    for case_result in results["multi_turn"]:
+    print(f"Cases:                      {total_cases}")
+
+    print()
+    print("Deterministic")
+    print("-" * 40)
+
+    print(
+        f"Tool Selection Accuracy     "
+        f"{tool_selection_accuracy * 100:.1f}%"
+    )
+
+    print(
+        f"Argument Validity           "
+        f"{argument_validity_score * 100:.1f}%"
+    )
+
+    print(
+        f"reference_answer_match_rate           "
+        f"{reference_answer_rate * 100:.1f}%"
+    )
+
+    print()
+    print("Efficiency")
+    print("-" * 40)
+
+    print(
+        f"Avg Agent Steps             "
+        f"{avg_agent_steps:.2f}"
+    )
+
+    print(
+        f"Avg Tool Calls              "
+        f"{avg_tool_calls:.2f}"
+    )
+
+    print(
+        f"Duplicate Tool Call Rate    "
+        f"{duplicate_tool_call_rate * 100:.1f}%"
+    )
+
+    print(
+        f"Max-Step Failure Rate       "
+        f"{max_step_failure_rate_value * 100:.1f}%"
+    )
+    
+    print(  
+        f"Trajectory Correct Order      "
+        f"{trajectory_correct_order * 100:.1f}%"
+    )
+    
+    print()
+    print("Trajectory")
+    print("-" * 40)
+
+    print(
+        f"Exact Match                 "
+        f"{trajectory_exact_match * 100:.1f}%"
+    )
+
+    print(
+        f"Unnecessary Calls           "
+        f"{unnecessary_calls}"
+    )
+
+    print()
+    print("Latency")
+    print("-" * 40)
+
+    print(
+        f"p50                         "
+        f"{p50_seconds:.1f}s"
+    )
+
+    print(
+        f"p95                         "
+        f"{p95_seconds:.1f}s"
+    )
+
+    print()
+    print("LLM Judge")
+    print("-" * 40)
+
+    if judge_results:
 
         print(
-            f"\nCase: "
-            f"{case_result['case_id']}"
+            f"Correctness                 "
+            f"{avg_correctness:.2f} / 3"
         )
 
-        for turn in case_result["turns"]:
+        print(
+            f"Groundedness                "
+            f"{avg_groundedness:.2f} / 3"
+        )
 
+        print(
+            f"Completeness                "
+            f"{avg_completeness:.2f} / 3"
+        )
+
+        if avg_citation_support is not None:
             print(
-                f"\n  Turn {turn['turn']}: "
-                f"{turn['query']}"
+                f"Citation Support            "
+                f"{avg_citation_support:.2f} / 3"
+            )
+        else:
+            print(
+                f"Citation Support            "
+                f"N/A"
             )
 
-            print(
-                f"  Expected tools: "
-                f"{turn['expected_tools']}"
-            )
+    else:
 
-            print(
-                f"  Actual tools: "
-                f"{turn['actual_tools']}"
-            )
-
-            print(
-                f"  Tool selection correct: "
-                f"{turn['tool_selection_correct']}"
-            )
-
-            print(
-                f"  Latency: "
-                f"{turn['latency_ms']:.2f} ms"
-            )
-
-            print(
-                f"  Error: "
-                f"{turn['error']}"
-            )
-
-            print(
-                f"  Answer: "
-                f"{turn['answer']}"
-            )
+        print("Correctness                 N/A")
+        print("Groundedness                N/A")
+        print("Completeness                N/A")
+        print("Citation Support            N/A")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
+    
