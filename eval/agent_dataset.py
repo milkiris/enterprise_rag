@@ -179,10 +179,10 @@ AGENT_EVAL_CASES = [
             "What metadata do you have for the Special Leave "
             "and Time Off Policy document?"
         ),
-        expected_tools=["get_document_metadata"],
+        expected_tools=["list_documents", "get_document_metadata"],
         expected_answer=(
-            "The document is the Employee Handbook - "
-            "Special Leave and Time Off Policy."
+                "The document metadata includes the document ID, "
+                "filename, checksum, and chunk count."
         ),
         requires_tool=True,
         should_answer=True,

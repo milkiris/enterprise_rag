@@ -1,50 +1,145 @@
 # eval/trajectory_eval.py
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
-class JudgeResult(BaseModel):
 
-    correctness: int = Field(ge=0, le=3)
+class JudgeScores(BaseModel):
 
-    groundedness: int = Field(ge=0, le=3)
+    model_config = ConfigDict(extra="forbid")
 
-    completeness: int = Field(ge=0, le=3)
+    correctness: int | None = Field(
+        default=None,
+        ge=0,
+        le=2,
+    )
+
+    groundedness: int | None = Field(
+        default=None,
+        ge=0,
+        le=2,
+    )
+
+    completeness: int | None = Field(
+        default=None,
+        ge=0,
+        le=2,
+    )
 
     citation_support: int | None = Field(
         default=None,
         ge=0,
-        le=3,
+        le=2,
+    )
+
+    abstention_correctness: int | None = Field(
+        default=None,
+        ge=0,
+        le=2,
     )
 
     reasoning: str
 
-JUDGE_PROMPT = """
-You are evaluating an enterprise knowledge agent.
 
-Evaluate the answer using the following rubric.
+class LLMJudge:
 
-Correctness:
-0 = incorrect
-1 = mostly incorrect
-2 = mostly correct
-3 = fully correct
+    def __init__(self, llm_service):
+        self.llm_service = llm_service
 
-Groundedness:
-0 = unsupported
-1 = weakly supported
-2 = mostly supported
-3 = fully supported by the provided evidence
 
-Completeness:
-0 = does not address the task
-1 = addresses a small part
-2 = mostly complete
-3 = fully addresses the task
+    async def evaluate(
+        self,
+        *,
+        query: str,
+        answer: str,
+        reference_answer: str | None,
+        evidence: list[str],
+        category: str,
+    ) -> JudgeScores:
 
-Citation Support:
-0 = citations do not support the claims
-1 = weak citation support
-2 = mostly supported
-3 = citations clearly support the claims
+        Judge_Prompt = f"""
+            You are evaluating an enterprise knowledge agent.
 
-Return structured JSON only.
-"""
+            Question:
+            {query}
+
+            Reference answer:
+            {reference_answer}
+
+            Agent answer:
+            {answer}
+
+            Retrieved evidence:
+            {evidence}
+
+            Category:
+            {category}
+
+            Evaluate only semantic answer quality.
+
+            Scoring:
+            0 = fail
+            1 = partially correct/supported
+            2 = fully correct/supported
+
+            Evaluate:
+
+            1. Correctness
+            Is the answer factually consistent with the reference answer?
+
+            2. Groundedness
+            Are the claims in the answer supported by the retrieved evidence?
+
+            3. Completeness
+            Does the answer address all important parts of the question?
+
+            4. Citation Support
+            Do the cited sources actually support the claims they are attached to?
+            If citations are not available, return null.
+
+            5. Abstention Correctness
+            Only evaluate this for unanswerable cases.
+            If the case is answerable, return null.
+
+            Do NOT evaluate:
+            - tool selection
+            - number of tool calls
+            - duplicate calls
+            - trajectory
+            - latency
+
+            Return ONLY a JSON object with exactly these fields:
+
+            {{
+                "correctness": 0,
+                "groundedness": 0,
+                "completeness": 0,
+                "citation_support": null,
+                "abstention_correctness": null,
+                "reasoning": "Brief explanation of the scores."
+            }}
+
+            Do not add additional fields.
+            Do not rename any fields.
+            Use "reasoning", not "rationale".
+            """
+        
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are an impartial evaluator of "
+                    "enterprise AI agent responses."
+                ),
+            },
+            {
+                "role": "user",
+                "content": Judge_Prompt,
+            },
+
+        ]
+
+        response = await self.llm_service.generate_json(
+            messages=messages,
+        )
+
+        return JudgeScores.model_validate(response)
+        

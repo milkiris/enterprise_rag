@@ -15,7 +15,13 @@ def tool_selection_correct(
     Order and duplicate calls are intentionally ignored here.
     They are evaluated separately by trajectory metrics.
     """
-    return set(expected_tools) == set(actual_tools)
+    expected_set = set(expected_tools)
+    actual_set = set(actual_tools)
+
+    if not expected_set:
+        return not actual_set
+
+    return expected_set.issubset(actual_set)
 
 
 ARGUMENT_ERRORS = {

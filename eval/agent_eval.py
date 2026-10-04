@@ -3,7 +3,7 @@
 import asyncio
 import time
 
-from core.dependencies import agent_runtime
+from core.dependencies import agent_runtime, llm_service
 
 from eval.agent_dataset import (
     AGENT_EVAL_CASES,
@@ -22,6 +22,7 @@ from eval.agent_metrics import (
 )
 
 from eval.trajectory_eval import evaluate_trajectory
+from eval.judge import LLMJudge
 
 import uuid
 
@@ -285,6 +286,17 @@ async def evaluate_all():
 #         f"{len(results['multi_turn'])}"
 #     )
 
+def extract_evidence(agent_result) -> list[str]:
+    evidence = []
+
+    for step in agent_result.steps:
+        if step.tool_name == "search_knowledge_base":
+            if step.observation:
+                evidence.append(str(step.observation))
+
+    return evidence
+
+
 async def main():
 
     results = await evaluate_all()
@@ -299,6 +311,7 @@ async def main():
         {
             **turn,
             "case_id": case_result["case_id"],
+            "category": case_result["category"],
         }
         for case_result in results["multi_turn"]
         for turn in case_result["turns"]
@@ -358,8 +371,7 @@ async def main():
     reference_results = [
         result["reference_answer_match"]
         for result in all_results
-        if result["reference_answer_match"]
-        is not None
+        if result["reference_answer_match"] is not None
     ]
 
     reference_answer_rate = (
@@ -450,49 +462,85 @@ async def main():
     # =====================================================
 
     # Day 13 Step 3:
-    # Replace these with actual judge results later.
 
+    judge = LLMJudge(llm_service)
+
+    for result in all_results:
+
+        evidence = extract_evidence(
+            result["agent_result"]
+        )
+
+        try:
+            judge_score = await judge.evaluate(
+                query=result["query"],
+                answer=result["answer"],
+                reference_answer=result["expected_answer"],
+                evidence=evidence,
+                category=result["category"],
+            )
+
+            result["judge"] = judge_score
+            result["judge_error"] = None
+
+        except Exception as exc:
+
+            result["judge"] = None
+            result["judge_error"] = str(exc)
+
+            print(
+                f"[Judge Error] "
+                f"case={result['case_id']} "
+                f"error={exc}"
+            )
+
+    
+    def average_judge_metric(
+        judge_results,
+        metric: str,
+    ):
+        scores = [
+            getattr(judge_result, metric)
+            for judge_result in judge_results
+            if getattr(judge_result, metric) is not None
+        ]
+
+        if not scores:
+            return None
+
+        return sum(scores) / len(scores)
+            
     judge_results = [
-        result.get("judge")
+        result["judge"]
         for result in all_results
         if result.get("judge") is not None
     ]
 
-    if judge_results:
 
-        avg_correctness = sum(
-            judge.correctness
-            for judge in judge_results
-        ) / len(judge_results)
+    avg_correctness = average_judge_metric(
+        judge_results,
+        "correctness",
+    )
 
-        avg_groundedness = sum(
-            judge.groundedness
-            for judge in judge_results
-        ) / len(judge_results)
+    avg_groundedness = average_judge_metric(
+        judge_results,
+        "groundedness",
+    )
 
-        avg_completeness = sum(
-            judge.completeness
-            for judge in judge_results
-        ) / len(judge_results)
+    avg_completeness = average_judge_metric(
+        judge_results,
+        "completeness",
+    )
 
-        citation_scores = [
-            judge.citation_support
-            for judge in judge_results
-            if judge.citation_support is not None
-        ]
+    # avg_citation_support = average_judge_metric(
+    #     judge_results,
+    #     "citation_support",
+    # )
 
-        avg_citation_support = (
-            sum(citation_scores) / len(citation_scores)
-            if citation_scores
-            else None
-        )
-
-    else:
-
-        avg_correctness = None
-        avg_groundedness = None
-        avg_completeness = None
-        avg_citation_support = None
+    avg_abstention_correctness = average_judge_metric(
+        judge_results,
+        "abstention_correctness",
+    )
 
     # =====================================================
     # 6.5 Debug Report
@@ -519,6 +567,7 @@ async def main():
             f"{result['expected_tools']}"
         )
 
+        # ## 把所有case 中的step一步步print出来
         # for i, step in enumerate(
         #     result["agent_result"].steps,
         #     start=1,
@@ -580,9 +629,16 @@ async def main():
         f"{argument_validity_score * 100:.1f}%"
     )
 
+    if reference_answer_rate is None:
+        reference_answer_display = "N/A"
+    else:
+        reference_answer_display = (
+            f"{reference_answer_rate * 100:.1f}%"
+        )
+
     print(
-        f"reference_answer_match_rate           "
-        f"{reference_answer_rate * 100:.1f}%"
+        f"reference_answer_match_rate "
+        f"{reference_answer_display}"
     )
 
     print()
@@ -650,23 +706,23 @@ async def main():
 
         print(
             f"Correctness                 "
-            f"{avg_correctness:.2f} / 3"
+            f"{avg_correctness:.2f} / 2"
         )
 
         print(
             f"Groundedness                "
-            f"{avg_groundedness:.2f} / 3"
+            f"{avg_groundedness:.2f} / 2"
         )
 
         print(
             f"Completeness                "
-            f"{avg_completeness:.2f} / 3"
+            f"{avg_completeness:.2f} / 2"
         )
 
-        if avg_citation_support is not None:
+        if avg_abstention_correctness is not None:
             print(
-                f"Citation Support            "
-                f"{avg_citation_support:.2f} / 3"
+                f"Abstention Correctness           "
+                f"{avg_abstention_correctness:.2f} / 2"
             )
         else:
             print(

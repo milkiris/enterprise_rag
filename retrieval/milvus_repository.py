@@ -176,6 +176,7 @@ class MilvusRepository:
         ]
         
     async def list_documents(self):
+        
         rows = self.client.query(
             collection_name=self.COLLECTION,
             filter="",

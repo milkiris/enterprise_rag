@@ -1,5 +1,6 @@
 from openai import AsyncOpenAI
 import asyncio
+import json
 from openai import APITimeoutError, RateLimitError, APIStatusError, BadRequestError
 from agent.exceptions import ProviderTimeoutError, ProviderUnavailableError
 
@@ -19,6 +20,20 @@ class LLMService:
             base_url="https://api.deepseek.com"
         )
         self.model = "deepseek-v4-flash"
+    
+    async def generate_json(self, messages: list[dict]) -> dict:
+        response = await self.client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                )
+        content = response.choices[0].message.content
+        
+        # print("RAW LLM CONTENT:")
+        # print(repr(content))
+        
+        return json.loads(content)
+        
 
 
     async def chat_with_tools(self, messages: list[dict], tools: list[dict]):

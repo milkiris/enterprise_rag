@@ -96,7 +96,7 @@ class GetDocumentMetadataTool(BaseTool):
         args: GetDocumentMetadataArgs,
     ) -> GetDocumentMetadataResult:
 
-        document = self.document_repository.get_document_metadata(
+        document = await self.document_repository.get_document_metadata(
             args.document_id
         )
 
