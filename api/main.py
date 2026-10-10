@@ -8,6 +8,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from core.dependencies import repository, bm25
+from observability.tracing import setup_tracing
+
+setup_tracing()
 
 
 @asynccontextmanager
@@ -20,6 +23,8 @@ async def lifespan(app: FastAPI):
     yield
 
     # shutdown
+
+
 
 app = FastAPI(lifespan=lifespan, 
             title="Enterprise Agent API",

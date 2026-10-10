@@ -1,3 +1,4 @@
+# generation/llm.py
 from openai import AsyncOpenAI
 import asyncio
 import json
@@ -5,6 +6,11 @@ from openai import APITimeoutError, RateLimitError, APIStatusError, BadRequestEr
 from agent.exceptions import ProviderTimeoutError, ProviderUnavailableError
 
 from core.config import settings, LLM_MAX_ATTEMPTS, LLM_RETRY_BASE_DELAY
+
+from observability.tracing import get_tracer
+from opentelemetry.trace import Status, StatusCode
+
+tracer = get_tracer(__name__)
 
 SYSTEM_PROMPT = """
 You are a helpful assistant.
@@ -37,54 +43,114 @@ class LLMService:
 
 
     async def chat_with_tools(self, messages: list[dict], tools: list[dict]):
-        for attempt in range(LLM_MAX_ATTEMPTS):
+        
+        with tracer.start_as_current_span("llm.chat_with_tools") as span:
+            span.set_attribute("llm.model", self.model)
+            span.set_attribute("llm.message_count", len(messages))
+            span.set_attribute("llm.tool_count", len(tools))
+            formatted_tools = [{"type": "function", "function": tool} for tool in tools]
+            
             try:
-                formatted_tools = [{"type": "function", "function": tool} for tool in tools]
-                
-                response = await self.client.chat.completions.create(
-                                model=self.model,
-                                messages=messages,
-                                tools=formatted_tools,
-                                tool_choice="auto"
+                for attempt in range(LLM_MAX_ATTEMPTS):
+                    try:
+                        response = await self.client.chat.completions.create(
+                                        model=self.model,
+                                        messages=messages,
+                                        tools=formatted_tools,
+                                        tool_choice="auto"
+                                    )
+                        span.set_attribute("llm.attempts", attempt + 1)
+                        span.set_attribute("llm.retry_count", attempt)
+                        
+                        # Token usage
+                        if response.usage:
+                            span.set_attribute("llm.input_tokens", response.usage.prompt_tokens)
+                            span.set_attribute("llm.output_tokens", response.usage.completion_tokens)
+
+                            span.set_attribute("llm.total_tokens", response.usage.total_tokens)
+                            
+                        choice = response.choices[0]
+                        message = choice.message
+
+                        if choice.finish_reason:
+                            span.set_attribute(
+                                "llm.finish_reason",
+                                choice.finish_reason,
                             )
-                return response.choices[0].message
-            
-            except BadRequestError:
-                # 400: request 本身有问题
-                # retry 没意义
-                raise
-            
-            except APITimeoutError as exc:
-                if attempt == LLM_MAX_ATTEMPTS - 1:
-                    # 最后一次attempt
-                    raise ProviderTimeoutError(
-                        "LLM provider timed out after retries."
-                    ) from exc
-
-                await self._backoff(attempt)
-            
-            except RateLimitError as exc:
-                if attempt == LLM_MAX_ATTEMPTS - 1:
-                    raise ProviderUnavailableError(
-                        "LLM rate limit exceeded after retries."
-                    ) from exc
-
-                await self._backoff(attempt)
-            
-            except APIStatusError as exc:
-                
-                if 500 <= exc.status_code < 600:
+                            
+                        span.set_attribute("llm.has_tool_calls", bool(message.tool_calls))
+                        
+                        return message
                     
-                    if attempt == LLM_MAX_ATTEMPTS - 1:
-                        raise ProviderUnavailableError(
-                            f"LLM provider returned {exc.status_code} "
-                            "after retries."
-                        ) from exc
+                    except BadRequestError:
+                        # 400: request 本身有问题
+                        # retry 没意义
+                        raise
+                    
+                    except APITimeoutError as exc:
+                        span.add_event(
+                            "llm.retry",
+                            {
+                                "retry.reason": "timeout",
+                                "retry.attempt": attempt + 1,
+                            },
+                        )
+                        
+                        if attempt == LLM_MAX_ATTEMPTS - 1:
+                            # 最后一次attempt
+                            raise ProviderTimeoutError(
+                                "LLM provider timed out after retries."
+                            ) from exc
 
-                    await self._backoff(attempt)
+                        await self._backoff(attempt)
+                    
+                    except RateLimitError as exc:
+                        span.add_event(
+                            "llm.retry",
+                            {
+                                "retry.reason": "rate_limit",
+                                "retry.attempt": attempt + 1,
+                            },
+                        )
+                        
+                        if attempt == LLM_MAX_ATTEMPTS - 1:
+                            raise ProviderUnavailableError(
+                                "LLM rate limit exceeded after retries."
+                            ) from exc
 
-                else:
-                    raise
+                        await self._backoff(attempt)
+                    
+                    except APIStatusError as exc:
+
+                        if 500 <= exc.status_code < 600:
+                            span.add_event(
+                                "llm.retry",
+                                {
+                                    "retry.reason": "server_error",
+                                    "retry.attempt": attempt + 1,
+                                    "http.status_code": exc.status_code,
+                                },
+                            )
+                            if attempt == LLM_MAX_ATTEMPTS - 1:
+                                raise ProviderUnavailableError(
+                                    f"LLM provider returned {exc.status_code} "
+                                    "after retries."
+                                ) from exc
+
+                            await self._backoff(attempt)
+
+                        else:
+                            raise
+            except Exception as exc:
+                span.record_exception(exc)
+                span.set_status(
+                    Status(
+                        StatusCode.ERROR,
+                        str(exc),
+                    )
+                )
+                
+                raise
 
 
     async def _backoff(self, attempt: int):
