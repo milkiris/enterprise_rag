@@ -24,3 +24,6 @@ env/
 
 # Milvus persistent data
 /infra/milvus/volumes/
+
+environment-agent-backup.yml
+requirements-agent-backup.txt
