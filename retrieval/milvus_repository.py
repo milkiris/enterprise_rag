@@ -5,9 +5,9 @@ from api.models.schemas import EmbeddedChunk, SearchResult,Chunk
 import numpy as np
 
 class MilvusRepository:
-    COLLECTION = "knowledge_chunks"
-    def __init__(self, uri: str):
+    def __init__(self, uri: str, collection_name: str = "knowledge_chunks",):
         self.client = MilvusClient(uri=uri)
+        self.COLLECTION = collection_name
         self._ensure_collection()
         
     def _ensure_collection(self):

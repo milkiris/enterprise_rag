@@ -1,4 +1,4 @@
-# # services/search_services.py
+# services/search_services.py
 from retrieval.hybrid_search import hybrid_search
 # from storage.document_store import DocumentStore
 from observability.tracing import get_tracer
