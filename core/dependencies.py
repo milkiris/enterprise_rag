@@ -1,3 +1,4 @@
+# core/dependencies.py
 from services.search_service import SearchService
 from services.chat_service import ChatService
 from services.ingest_service import IngestService
