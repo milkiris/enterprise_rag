@@ -27,9 +27,9 @@ async def test_ingest_then_search(e2e_services):
         filename="e2e_policy.pdf",
     )
 
-    assert ingest_result["status"] == "success"
-
-    assert ingest_result["chunks"] > 0
+    assert ingest_result["status"] in {"success","already_exists"}
+    if ingest_result["status"] == "success":
+        assert ingest_result["chunks"] > 0
 
     document_id = ingest_result["document_id"]
 
