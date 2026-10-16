@@ -27,3 +27,4 @@ env/
 
 environment-agent-backup.yml
 requirements-agent-backup.txt
+requirements-dev.txt
