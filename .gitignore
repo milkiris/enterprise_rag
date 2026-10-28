@@ -28,3 +28,5 @@ env/
 environment-agent-backup.yml
 requirements-agent-backup.txt
 requirements-dev.txt
+
+0readme0.md
